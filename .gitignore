@@ -6,3 +6,5 @@ models/
 *.log
 CLAUDE.md
 .claude/
+eval_*.txt
+smoke*.log
