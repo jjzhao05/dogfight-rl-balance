@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+runs/
+models/
+*.log
+CLAUDE.md
+.claude/
