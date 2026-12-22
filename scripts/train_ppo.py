@@ -33,6 +33,8 @@ from dogfight_rl.evaluate import CONDITIONS, evaluate, format_results  # noqa: E
 from dogfight_rl.loading import load_ppo  # noqa: E402
 
 # opponent : start range (m, 0 = game default) : win rate to advance : step cap in stage
+# The "turn" stage ignores the range: the pilot starts 600 m astern of the turning foe
+# (see rl_server.gd). Every other stage starts head-on.
 # Each stage is only left when the pilot's win rate over its last `--gate-fights` fights in
 # that stage reaches the gate (or the step cap runs out, a safety net so a run cannot stall).
 DEFAULT_CURRICULUM = ("none:2000:0.90:6000000,turn:2000:0.85:8000000,"
@@ -222,6 +224,7 @@ def main():
                    help="a stage needs this many fights, all counted, to be judged against its gate")
     p.add_argument("--replay-frac", type=float, default=0.25,
                    help="share of envs that keep flying the previous stage")
+    p.add_argument("--net", default="512,512", help="hidden layer sizes (policy and value)")
     p.add_argument("--gamma", type=float, default=0.998)
     p.add_argument("--log-std-init", type=float, default=-1.0, help="initial action noise (log std)")
     p.add_argument("--ent-coef", type=float, default=0.005)
@@ -235,6 +238,7 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
     args.stages = parse_stages(args.curriculum)
+    args.layers = [int(n) for n in args.net.split(",")]
 
     run_dir, model_dir = ROOT / "runs" / args.name, ROOT / "models"
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -250,7 +254,8 @@ def main():
 
     hp = dict(n_steps=512, batch_size=256, n_epochs=10, gamma=args.gamma, gae_lambda=0.95,
               learning_rate=3e-4, ent_coef=args.ent_coef,
-              policy_kwargs=dict(log_std_init=args.log_std_init), seed=args.seed,
+              policy_kwargs=dict(log_std_init=args.log_std_init,
+                                 net_arch=dict(pi=args.layers, vf=args.layers)), seed=args.seed,
               tensorboard_log=str(run_dir), verbose=1)
     if args.resume:
         model = load_ppo(args.resume, venv, optimizer=True, **hp)

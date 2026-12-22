@@ -13,7 +13,7 @@ import numpy as np
 # (label, opponent, start_range in m or None for the game's default)
 CONDITIONS = [
     ("straight foe @2km", "none", 2000),
-    ("turning foe @2km", "turn", 2000),
+    ("turning foe, from astern", "turn", 2000),
     ("scripted @2km", "scripted", 2000),
     ("scripted @5km", "scripted", 5000),
     ("scripted default", "scripted", None),

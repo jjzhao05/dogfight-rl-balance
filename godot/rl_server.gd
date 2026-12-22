@@ -19,7 +19,7 @@ extends SceneTree
 ## and driven through PlayerControl (Combatant.external_control).
 ## Side B is the game's scripted tactical AI ("scripted") or flies straight ("none").
 
-const OBS_SIZE := 37
+const OBS_SIZE := 81
 const ACTION_SIZE := 8
 
 var _peer := StreamPeerTCP.new()
@@ -31,6 +31,7 @@ var _foe: Combatant
 var _pilot: RLPlayer
 var _decision_ticks := 30
 var _max_time := 240.0
+var _fc := FireControl.new()
 var _prev_my_int := 1.0
 var _prev_foe_int := 1.0
 var _shaping := 1.0
@@ -45,6 +46,7 @@ const W_CLOSE := 0.10        ## closing distance, saturating at CLOSE_NEAR
 const CLOSE_NEAR := 800.0
 const CLOSE_FAR := 8000.0
 const W_GUN_PER_S := 0.002   ## foe inside the gun cone and range
+const DRAW_PENALTY := 0.5      ## a draw costs this; a loss costs 1
 const GUN_CONE_DEG := 3.0
 const W_LOCK_PER_S := 0.001  ## the game reports a lock on the foe
 
@@ -90,6 +92,7 @@ class RLPlayer extends RefCounted:
 ## Training-stage target: a steady level banked turn (random side and bank), no weapons,
 ## no reaction to the agent. Between a straight-flying foe and the scripted AI.
 class TurnPilot extends RefCounted:
+	const START_BEHIND_M := 600.0   ## the agent starts this far astern, same heading
 	var bank := 1.0
 	var throttle := 0.8
 
@@ -198,6 +201,9 @@ func _reset(msg: Dictionary) -> Dictionary:
 	_sim = CombatSim.one_v_one(_reg, a, b, int(msg.get("seed", 1)), overrides)
 	_me = _sim.combatants[0]
 	_foe = _sim.combatants[1]
+	var opp := str(msg.get("opponent", "scripted"))
+	if opp == "turn":
+		_start_behind(TurnPilot.START_BEHIND_M)
 	_pilot = RLPlayer.new()
 	_pilot.max_mouse_px_per_s = float(msg.get("max_mouse_px_per_s", 1600.0))
 	_pilot.input.cam_dir = -_me.state.body_basis().z   # aim starts on the nose
@@ -207,7 +213,6 @@ func _reset(msg: Dictionary) -> Dictionary:
 	_me.phys.vmo_eas *= CombatSim.PLAYER_OVERSPEED_LIMIT_SCALE
 	_me.phys.mmo *= CombatSim.PLAYER_OVERSPEED_LIMIT_SCALE
 	_sim.add_player(_me)
-	var opp := str(msg.get("opponent", "scripted"))
 	if opp == "none":
 		_foe.ai_enabled = false
 	elif opp == "turn":
@@ -218,6 +223,18 @@ func _reset(msg: Dictionary) -> Dictionary:
 	_shaping = float(msg.get("shaping", 1.0))
 	_prev_phi = _phi()
 	return {"obs": _obs(), "reward": 0.0, "done": false, "info": {}}
+
+
+## Training setup: put the agent astern of the foe, matching its flight path, in place of
+## the head-on start, so it can practise tracking and shooting from the first second.
+func _start_behind(distance: float) -> void:
+	var f := _foe.state
+	var s := _me.state
+	s.position = f.position - f.velocity.normalized() * distance
+	s.velocity = f.velocity
+	s.lift_up = f.lift_up
+	s.orientation = f.orientation
+	s.angular_velocity = Vector3.ZERO
 
 
 ## Potential for shaping: aim angle x range, plus closing distance. Using the change
@@ -288,6 +305,8 @@ func _step(action: Array) -> Dictionary:
 			reward += 1.0
 		elif winner == 1:
 			reward -= 1.0
+		else:
+			reward -= DRAW_PENALTY
 		info["winner"] = winner
 		info["reason"] = str(_sim.result.get("reason", "max_time"))
 		info["my_integrity"] = my_int
@@ -295,7 +314,7 @@ func _step(action: Array) -> Dictionary:
 	return {"obs": _obs(), "reward": reward, "done": done, "info": info}
 
 
-## Ego-centric observation (37 floats). Frame: x right, y up (lift direction),
+## Ego-centric observation (81 floats, the last 44 from _hud_obs). Frame: x right, y up (lift direction),
 ## z forward (velocity), built from the velocity vector and lift_up so it works
 ## for point-mass and rigid-body aircraft alike. The foe is ground truth for
 ## now; radar occlusion and detection will be added as a later observation mode.
@@ -357,4 +376,80 @@ func _obs() -> Array:
 		foe_dir.dot(bas.x), foe_dir.dot(bas.y), foe_dir.dot(nose_fwd),
 		foe_dir.dot(abas.x), foe_dir.dot(abas.y), foe_dir.dot(aim),
 	])
+	o.append_array(_hud_obs())
+	return o
+
+
+## The rest of what a player reads off the game's HUD (HudModel / FlightHud) and sees of
+## the foe. Directions are in the nose frame (right, up, forward) unless noted. Append new
+## items at the end: the order is part of the model.
+func _hud_obs() -> Array:
+	var s := _me.state
+	var t := _foe.state
+	var bas := s.body_basis()
+	var nose := -bas.z
+	var rel := t.position - s.position
+	var rng := maxf(rel.length(), 1.0)
+	var ph := _me.phys
+	var gun = ph.gun
+	var aim := _pilot.input.cam_dir.normalized()
+	var abas := Basis.looking_at(aim, Vector3.UP if absf(aim.y) < 0.99 else Vector3.FORWARD)
+	var local := func(v: Vector3) -> Array: return [v.dot(bas.x), v.dot(bas.y), v.dot(nose)]
+	var o: Array = []
+	# Gun: the burst bar beside the gun cross, and its "cooling" blink.
+	o.append(_me.gun_burst / maxf(_me.gun_burst_capacity(), 1.0) if gun != null and gun.burst_rounds > 0 else 1.0)
+	o.append(1.0 if _me.gun_overheated else 0.0)
+	# Lead marker (where to point the nose to hit) and the in-range cue.
+	var lead := Vector3.ZERO
+	var lead_ok := false
+	if gun != null:
+		lead = _fc.solve(s.position, s.velocity, gun, t.position, t.velocity, Vector3.ZERO)
+		lead_ok = _fc.valid
+	if not lead_ok:
+		lead = Vector3.ZERO
+	o.append_array(local.call(lead))
+	o.append_array([lead.dot(abas.x), lead.dot(abas.y), lead.dot(-abas.z)])
+	o.append(1.0 if lead_ok else 0.0)
+	o.append(1.0 if gun != null and rng <= gun.effective_range else 0.0)
+	# Flight readouts: vertical speed, G limit, energy, horizon and flight-path marker.
+	o.append(s.velocity.y / 200.0)
+	o.append(s.n_limit_max / 9.0)
+	o.append(s.energy_height() / 10000.0)
+	o.append(s.specific_excess_power() / 200.0)
+	o.append_array([bas.x.y, bas.y.y, nose.y])
+	o.append_array(local.call(s.velocity / maxf(s.velocity.length(), 1.0)))
+	# Warnings, as the HUD words them.
+	var warn := HudModel.warnings_for(ph, s, _sim.terrain)
+	for w in ["STALL", "LOW SPEED", "OVERSPEED", "SPEED", "OVER-G", "PULL UP"]:
+		o.append(1.0 if warn.has(w) else 0.0)
+	# The foe as seen out of the window: which way it points and banks, and tracers.
+	var tb := t.body_basis()
+	o.append_array(local.call(-tb.z))
+	o.append_array(local.call(tb.y))
+	o.append(1.0 if _foe.controls != null and _foe.controls.trigger else 0.0)
+	# Throttle lever, countermeasure recharge, selected weapon and lock.
+	var c := _me.controls
+	o.append((c.throttle_cmd + c.ab_cmd if c != null else s.throttle + s.afterburner) / 2.0)
+	o.append(clampf(_me.flare_recharge / CombatSim.PLAYER_FLARE_RECHARGE, 0.0, 1.0))
+	var selected := _pilot.control.selected
+	var count := 0
+	for st in s.stores:
+		if str(st["id"]) == selected:
+			count += 1
+	o.append(1.0 if selected == "GUN" else 0.0)
+	o.append(count / 8.0)
+	var msel: WeaponDef = _reg.weapons.get(selected) if selected != "GUN" else null
+	var progress := 0.0
+	if msel != null and _me.lock_target != null:
+		progress = clampf(_me.lock_time / maxf(msel.lock_time * _me.lock_time_scale, 1e-3), 0.0, 1.0)
+	o.append(progress)
+	o.append(1.0 if _me.locked else 0.0)
+	# Incoming missile warning: nearest one's range and direction.
+	var inb := _sim.inbound_munition(_me)
+	if inb == null:
+		o.append_array([0.0, 0.0, 0.0, 0.0, 0.0])
+	else:
+		var d: Vector3 = inb.pos - s.position
+		o.append_array([1.0, d.length() / 10000.0])
+		o.append_array(local.call(d.normalized()))
 	return o

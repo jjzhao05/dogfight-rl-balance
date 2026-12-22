@@ -15,7 +15,7 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-GAME_OBS_SIZE = 37  # floats from the Godot server
+GAME_OBS_SIZE = 81  # floats from the Godot server
 OBS_SIZE = GAME_OBS_SIZE  # kept for callers; the env adds the pending actions on top
 ACTION_SIZE = 8
 SERVER_SCRIPT = Path(__file__).resolve().parent.parent / "godot" / "rl_server.gd"
@@ -161,11 +161,9 @@ class DogfightEnv(gym.Env):
             return self._last_obs, 0.0, False, True, {"crashed": True}
         info = r["info"]
         done = bool(r["done"])
-        # Hitting the time limit is a truncation, not a real terminal state.
-        truncated = done and info.get("reason") == "max_time"
         self._last_obs = self._full_obs(r["obs"])
         return (self._last_obs, float(r["reward"]),
-                done and not truncated, truncated, info)
+                done, False, info)  # the time limit is a real end: a draw is penalised
 
     def close(self):
         try:

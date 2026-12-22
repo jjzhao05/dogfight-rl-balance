@@ -17,7 +17,7 @@ Not built yet: self-play, the playtest runner, the upgrade/run policy.
   local TCP socket (JSON lines). Side A is flown through the game's own
   `Combatant.external_control` hook, so the agent uses the same flight model as every other
   aircraft. Side B is the game's scripted tactical AI (or flies straight).
-- `dogfight_rl/env.py` is the Gymnasium wrapper: 28 observations, 8 continuous actions
+- `dogfight_rl/env.py` is the Gymnasium wrapper: 81 game observations (what the player's HUD and view show) plus the pending actions, 8 continuous actions
   (see below).
 - The agent flies as a mouse-aim player, not a free pilot. Its 8 actions are the player's inputs
   (mouse dx/dy, throttle rate, speedbrake, fire, gun, countermeasure, next weapon). They go
@@ -102,4 +102,4 @@ crashes), which inflates fights per hour for that policy.
 - The observation gives the agent ground-truth foe state. Radar and terrain occlusion are not
   modelled yet.
 - The action mapping is v0 and untuned.
-- Reward is integrity dealt minus integrity lost, plus 1 for a win and -1 for a loss.
+- Reward is integrity dealt minus integrity lost, plus 1 for a win, -1 for a loss and -0.5 for a draw.

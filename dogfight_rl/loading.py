@@ -22,9 +22,15 @@ def load_ppo(path, venv, optimizer=False, **ppo_kwargs) -> PPO:
 
     With optimizer=True the Adam state is restored too, for resuming training.
     """
-    model = PPO("MlpPolicy", venv, device="cpu", **ppo_kwargs)
     with zipfile.ZipFile(path) as z:
-        model.policy.load_state_dict(_read(z, "policy.pth"))
+        weights = _read(z, "policy.pth")
+        # Rebuild the network at the size it was saved with.
+        arch = {key: [weights[k].shape[0] for k in sorted(weights)
+                      if k.startswith(f"mlp_extractor.{net}.") and k.endswith(".weight")]
+                for key, net in (("pi", "policy_net"), ("vf", "value_net"))}
+        ppo_kwargs["policy_kwargs"] = {**ppo_kwargs.get("policy_kwargs", {}), "net_arch": arch}
+        model = PPO("MlpPolicy", venv, device="cpu", **ppo_kwargs)
+        model.policy.load_state_dict(weights)
         if optimizer and "policy.optimizer.pth" in z.namelist():
             model.policy.optimizer.load_state_dict(_read(z, "policy.optimizer.pth"))
     return model
