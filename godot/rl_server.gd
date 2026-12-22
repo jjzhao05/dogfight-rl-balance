@@ -96,8 +96,8 @@ class TurnPilot extends RefCounted:
 	func _init(rng_seed: int) -> void:
 		var g := RandomNumberGenerator.new()
 		g.seed = rng_seed * 104729 + 3
-		bank = g.randf_range(0.8, 1.2) * (1.0 if g.randf() < 0.5 else -1.0)
-		throttle = g.randf_range(0.7, 0.95)
+		bank = g.randf_range(0.4, 0.7) * (1.0 if g.randf() < 0.5 else -1.0)
+		throttle = g.randf_range(0.25, 0.45)
 
 	func controls_for(_c: Combatant, _sim: CombatSim, _dt: float) -> AircraftControls:
 		var ctl := AircraftControls.new()

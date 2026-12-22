@@ -69,10 +69,17 @@ python scripts/train_ppo.py --envs 6 --minutes 600 --name long
 
 Notes: use about one env per spare core (each env is a Godot process, and the periodic
 evaluation adds one more). Training saves a checkpoint every 250k steps and survives a Godot
-crash, but not the machine rebooting, so use `--resume` after one. The game's native extension
-(`native/dogfight_native.gdextension`) lists only Windows and macOS libraries. On Linux the game
-falls back to its slower GDScript code, which should behave the same but has not been compared
-here; build the Rust library and add a `linux.release.x86_64` line to get the speed back.
+crash, but not the machine rebooting, so use `--resume` after one.
+
+**The game's native library is required.** The game does not parse without it, and the repo
+ships no Linux build. Build it once (and again whenever `native/src` changes):
+
+```bash
+sudo apt install -y build-essential curl
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y && . ~/.cargo/env
+cd $DOGFIGHT_GAME/native && cargo build --release
+grep -q linux.debug dogfight_native.gdextension || sed -i '/^\[libraries\]/a linux.debug.x86_64 = "res://native/target/release/libdogfight_native.so"\nlinux.release.x86_64 = "res://native/target/release/libdogfight_native.so"' dogfight_native.gdextension
+```
 
 Training needs the game checkout to contain the build files used by default
 (`data/builds/viper_phase1.json`, `eagle_baseline.json`) and the player-control classes
